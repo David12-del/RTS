@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RTS Web Arena</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+
+      <section id="lobbyPanel" class="panel lobby-card">
+        <h1>RTS Web Arena</h1>
+        <div class="row">
+          <input id="playerName" maxlength="18" placeholder="Имя игрока" />
+          <button id="createRoom">Создать</button>
+        </div>
+        <div class="row">
+          <input id="roomCode" maxlength="6" placeholder="Код комнаты" />
+          <button id="joinCode">Войти</button>
+        </div>
+        <div id="roomList" class="room-list"></div>
+      </section>
+
+      <section id="roomPanel" class="panel room-card hidden">
+        <div class="panel-title">
+          <strong id="roomTitle">Комната</strong>
+          <span id="roomState">Ожидание</span>
+        </div>
+        <div id="teamList" class="team-list"></div>
+        <div id="teamActions" class="segmented">
+          <button data-team="blue">Синие</button>
+          <button data-team="red">Красные</button>
+        </div>
+        <button id="startGame" class="wide hidden">Начать игру</button>
+      </section>
+
+      <section id="gamePanel" class="hud hidden">
+        <div class="hud-head">
+          <strong id="roomInfo">Комната</strong>
+          <span id="ping">0ms</span>
+        </div>
+        <div class="hud-grid">
+          <div>
+            <span>Деньги</span>
+            <strong id="money">$0</strong>
+          </div>
+          <div>
+            <span>Доход</span>
+            <strong id="income">+0/мин</strong>
+          </div>
+          <div>
+            <span>Игрок</span>
+            <strong id="playerHp">HP 0</strong>
+          </div>
+          <div>
+            <span>База</span>
+            <strong id="baseHp">HP 0</strong>
+          </div>
+        </div>
+        <div class="hud-line" id="selectedStats">Юниты не выбраны</div>
+        <div class="hud-help">ЛКМ/рамка выбрать, ПКМ приказ или меню здания</div>
+      </section>
+
+      <section id="buildBar" class="build-bar hidden">
+        <button data-build="generator">Генератор 80</button>
+        <button data-build="wall">Стена 25</button>
+        <button data-build="turret">Турель 120</button>
+        <button data-build="barracks">Бараки 180</button>
+        <button data-build="commandCenter">Центр 260</button>
+      </section>
+
+      <section id="trainMenu" class="context-menu hidden">
+        <button data-train="scout">Разведчик 25</button>
+        <button data-train="soldier">Солдат 35</button>
+        <button data-train="heavySoldier">Тяжелый 85</button>
+        <button data-train="commander">Командир 180</button>
+      </section>
+    </div>
+    <script type="module" src="/src/client/main.ts"></script>
+  </body>
+</html>
