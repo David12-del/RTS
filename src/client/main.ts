@@ -3,7 +3,7 @@ import { InputController } from "./InputController";
 import { JoinResponse, NetworkClient } from "./NetworkClient";
 import { Renderer } from "./Renderer";
 import { SnapshotBuffer } from "./SnapshotBuffer";
-import { BUILD_LINK_RANGE, BUILDINGS, UNITS } from "../shared/balance";
+import { BUILD_LINK_RANGE, BUILDINGS, MAP_SIZE, UNITS } from "../shared/balance";
 import { distance } from "../shared/math";
 import type { BuildType, BuildingState, GameSnapshot, PublicRoom, Team, UnitState, UnitType, Vec2 } from "../shared/types";
 
@@ -28,6 +28,8 @@ const baseHp = document.querySelector<HTMLElement>("#baseHp")!;
 const selectedStats = document.querySelector<HTMLElement>("#selectedStats")!;
 const roomTitle = document.querySelector<HTMLElement>("#roomTitle")!;
 const roomState = document.querySelector<HTMLElement>("#roomState")!;
+const minimap = document.querySelector<HTMLCanvasElement>("#minimap")!;
+const minimapCtx = minimap.getContext("2d")!;
 
 const net = new NetworkClient();
 const snapshots = new SnapshotBuffer();
@@ -53,6 +55,7 @@ document.querySelectorAll<HTMLButtonElement>("[data-build]").forEach((button) =>
   button.addEventListener("click", () => {
     selectedBuild = button.dataset.build as BuildType;
     hideTrainMenu();
+    renderer.selectedUnitIds.clear();
     document.querySelectorAll("[data-build]").forEach((el) => el.classList.toggle("active", el === button));
     updateBuildPreview();
   });
@@ -101,9 +104,8 @@ canvas.addEventListener("contextmenu", (event) => {
   if (!latest || net.role !== "player" || latest.phase !== "playing") return;
   const world = eventToWorld(event);
   const building = renderer.buildingAt(world, latest);
-  const player = latest.players.find((p) => p.id === net.playerId);
 
-  if (building && player && building.ownerId === net.playerId && (building.type === "barracks" || building.type === "commandCenter")) {
+  if (building && building.ownerId === net.playerId && (building.type === "barracks" || building.type === "commandCenter")) {
     selectedSpawner = building;
     selectedBuild = undefined;
     renderer.selectedUnitIds.clear();
@@ -158,7 +160,9 @@ setInterval(() => {
 }, 1000 / 30);
 
 function frame() {
-  renderer.draw(snapshots.current());
+  const snapshot = snapshots.current();
+  renderer.draw(snapshot);
+  if (snapshot) drawMinimap(snapshot);
   requestAnimationFrame(frame);
 }
 frame();
@@ -285,12 +289,7 @@ function canBuildPreview(type: BuildType, pos: Vec2, snapshot: GameSnapshot) {
   const player = snapshot.players.find((p) => p.id === net.playerId);
   if (!player) return false;
   const radius = BUILDINGS[type].radius;
-  const blocked = [
-    ...snapshot.buildings,
-    ...snapshot.units,
-    ...snapshot.players,
-    ...snapshot.bases
-  ].some((entity) => distance(entity.pos, pos) < radius + entityRadius(entity));
+  const blocked = [...snapshot.buildings, ...snapshot.units, ...snapshot.players, ...snapshot.bases].some((entity) => distance(entity.pos, pos) < radius + entityRadius(entity));
   if (blocked) return false;
 
   const baseAnchor = snapshot.bases.some((base) => base.team === player.team && distance(base.pos, pos) <= BUILD_LINK_RANGE + 110);
@@ -301,6 +300,30 @@ function canBuildPreview(type: BuildType, pos: Vec2, snapshot: GameSnapshot) {
   const unitAnchor = snapshot.units.some((u) => u.ownerId === net.playerId && distance(u.pos, pos) <= BUILD_LINK_RANGE);
   const playerAnchor = distance(player.pos, pos) <= BUILD_LINK_RANGE;
   return resource && (baseAnchor || buildingAnchor || unitAnchor || playerAnchor);
+}
+
+function drawMinimap(snapshot: GameSnapshot) {
+  const w = minimap.width;
+  const h = minimap.height;
+  minimapCtx.clearRect(0, 0, w, h);
+  minimapCtx.fillStyle = "#cce8a8";
+  minimapCtx.fillRect(0, 0, w, h);
+  minimapCtx.fillStyle = "rgba(87, 150, 69, 0.45)";
+  for (const node of snapshot.crystals) minimapDot(node.pos, 2.4);
+  for (const building of snapshot.buildings) minimapDot(building.pos, 3.2, building.team === "blue" ? "#5aa7ff" : "#ff7373");
+  for (const unit of snapshot.units) minimapDot(unit.pos, 2.2, unit.team === "blue" ? "#2f86e8" : "#e84f4f");
+  for (const base of snapshot.bases) minimapDot(base.pos, 5.2, base.team === "blue" ? "#2f86e8" : "#e84f4f");
+  const view = renderer.cameraView();
+  minimapCtx.strokeStyle = "rgba(43, 58, 38, 0.55)";
+  minimapCtx.lineWidth = 2;
+  minimapCtx.strokeRect((view.x / MAP_SIZE.width) * w, (view.y / MAP_SIZE.height) * h, (view.w / MAP_SIZE.width) * w, (view.h / MAP_SIZE.height) * h);
+}
+
+function minimapDot(pos: Vec2, radius: number, color = "#6ab85d") {
+  minimapCtx.fillStyle = color;
+  minimapCtx.beginPath();
+  minimapCtx.arc((pos.x / MAP_SIZE.width) * minimap.width, (pos.y / MAP_SIZE.height) * minimap.height, radius, 0, Math.PI * 2);
+  minimapCtx.fill();
 }
 
 function entityRadius(entity: BuildingState | UnitState | { pos: Vec2; hp: number; name?: string; type?: string }) {

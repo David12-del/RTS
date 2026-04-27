@@ -1,11 +1,11 @@
-import { BUILD_LINK_RANGE, BUILDINGS, MAP_SIZE } from "../shared/balance";
+import { BUILDINGS, MAP_SIZE } from "../shared/balance";
 import { distance } from "../shared/math";
-import type { BuildType, BuildingState, GameSnapshot, UnitState, Vec2 } from "../shared/types";
+import type { BuildType, BuildingState, GameSnapshot, ProjectileState, UnitState, Vec2 } from "../shared/types";
 
 interface Tree {
   pos: Vec2;
   size: number;
-  color: string;
+  tone: number;
 }
 
 interface Grass {
@@ -20,11 +20,26 @@ interface BuildPreview {
   valid: boolean;
 }
 
+interface Burst {
+  pos: Vec2;
+  age: number;
+  life: number;
+  color: string;
+  radius: number;
+}
+
+const BLUE = "#5aa7ff";
+const RED = "#ff7373";
+const GOLD = "#ffd66b";
+const INK = "rgba(48, 61, 41, 0.28)";
+
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
   private camera: Vec2 = { x: MAP_SIZE.width / 2, y: MAP_SIZE.height / 2 };
   private trees = makeTrees();
   private grass = makeGrass();
+  private lastProjectiles = new Set<string>();
+  private bursts: Burst[] = [];
   selectedUnitIds = new Set<string>();
   selectionBox?: { start: Vec2; end: Vec2 };
   buildPreview?: BuildPreview;
@@ -48,12 +63,16 @@ export class Renderer {
     return { x: point.x + this.camera.x, y: point.y + this.camera.y };
   }
 
+  cameraView() {
+    return { x: this.camera.x, y: this.camera.y, w: this.canvas.clientWidth, h: this.canvas.clientHeight };
+  }
+
   unitAt(point: Vec2, snapshot?: GameSnapshot) {
-    return snapshot?.units.find((unit) => distance(unit.pos, point) <= unitRadius(unit) + 8);
+    return snapshot?.units.find((unit) => distance(unit.pos, point) <= unitRadius(unit) + 10);
   }
 
   buildingAt(point: Vec2, snapshot?: GameSnapshot): BuildingState | undefined {
-    return snapshot?.buildings.find((building) => distance(building.pos, point) <= building.radius + 10);
+    return snapshot?.buildings.find((building) => distance(building.pos, point) <= building.radius + 12);
   }
 
   draw(snapshot?: GameSnapshot) {
@@ -61,8 +80,10 @@ export class Renderer {
     const height = this.canvas.clientHeight;
     const player = snapshot?.players.find((p) => p.id === this.getPlayerId());
     if (player) {
-      this.camera.x = player.pos.x - width / 2;
-      this.camera.y = player.pos.y - height / 2;
+      const tx = player.pos.x - width / 2;
+      const ty = player.pos.y - height / 2;
+      this.camera.x += (tx - this.camera.x) * 0.22;
+      this.camera.y += (ty - this.camera.y) * 0.22;
     }
     this.camera.x = Math.max(0, Math.min(Math.max(0, MAP_SIZE.width - width), this.camera.x));
     this.camera.y = Math.max(0, Math.min(Math.max(0, MAP_SIZE.height - height), this.camera.y));
@@ -73,28 +94,40 @@ export class Renderer {
     this.drawGround();
     if (snapshot) this.drawSnapshot(snapshot);
     if (this.buildPreview) this.drawBuildPreview(this.buildPreview);
+    this.updateBursts();
+    this.drawBursts();
     this.ctx.restore();
     this.drawSelectionBox();
   }
 
-  private visible(pos: Vec2, pad = 140) {
+  private visible(pos: Vec2, pad = 150) {
     return pos.x >= this.camera.x - pad && pos.y >= this.camera.y - pad && pos.x <= this.camera.x + this.canvas.clientWidth + pad && pos.y <= this.camera.y + this.canvas.clientHeight + pad;
   }
 
   private drawGround() {
-    const viewX = this.camera.x;
-    const viewY = this.camera.y;
-    const viewW = this.canvas.clientWidth;
-    const viewH = this.canvas.clientHeight;
-    const g = this.ctx.createLinearGradient(viewX, viewY, viewX + viewW, viewY + viewH);
-    g.addColorStop(0, "#cfe8a9");
-    g.addColorStop(0.5, "#bfe093");
-    g.addColorStop(1, "#d8efb8");
-    this.ctx.fillStyle = g;
-    this.ctx.fillRect(viewX, viewY, viewW, viewH);
+    const { x, y, w, h } = this.cameraView();
+    this.ctx.fillStyle = "#cce8a8";
+    this.ctx.fillRect(x, y, w, h);
 
-    this.ctx.strokeStyle = "rgba(86, 139, 58, 0.18)";
+    this.ctx.strokeStyle = "rgba(82, 133, 71, 0.12)";
     this.ctx.lineWidth = 1;
+    const grid = 120;
+    const gx = Math.floor(x / grid) * grid;
+    const gy = Math.floor(y / grid) * grid;
+    for (let px = gx; px <= x + w + grid; px += grid) {
+      this.ctx.beginPath();
+      this.ctx.moveTo(px, y);
+      this.ctx.lineTo(px, y + h);
+      this.ctx.stroke();
+    }
+    for (let py = gy; py <= y + h + grid; py += grid) {
+      this.ctx.beginPath();
+      this.ctx.moveTo(x, py);
+      this.ctx.lineTo(x + w, py);
+      this.ctx.stroke();
+    }
+
+    this.ctx.strokeStyle = "rgba(82, 150, 60, 0.18)";
     for (const blade of this.grass) {
       if (!this.visible(blade.pos, 20)) continue;
       this.ctx.beginPath();
@@ -102,63 +135,31 @@ export class Renderer {
       this.ctx.lineTo(blade.pos.x + Math.cos(blade.angle) * blade.length, blade.pos.y + Math.sin(blade.angle) * blade.length);
       this.ctx.stroke();
     }
-
-    this.ctx.fillStyle = "rgba(133, 181, 91, 0.18)";
-    const startX = Math.floor(viewX / 380) * 380;
-    const startY = Math.floor(viewY / 320) * 320;
-    for (let x = startX; x <= viewX + viewW + 380; x += 380) {
-      for (let y = startY; y <= viewY + viewH + 320; y += 320) {
-        this.ctx.beginPath();
-        this.ctx.ellipse(x + 110, y + 130, 130, 52, -0.3, 0, Math.PI * 2);
-        this.ctx.fill();
-      }
-    }
   }
 
   private drawSnapshot(snapshot: GameSnapshot) {
+    this.trackProjectileBursts(snapshot.projectiles);
     for (const node of snapshot.crystals) {
       if (!this.visible(node.pos)) continue;
-      this.ring(node.pos, 58, node.claimedBy ? "rgba(166,190,178,0.18)" : "rgba(112,205,153,0.28)");
-      this.circle(node.pos, 30, node.claimedBy ? "#7f988a" : "#80d697");
-      this.circle(node.pos, 13, "#eaffdf");
+      this.softShadow(node.pos, 32, 0.12);
+      this.blob(node.pos, 31, node.claimedBy ? "#9fb5a0" : "#78d489", "#eaffdf");
     }
-    for (const base of snapshot.bases) {
-      if (!this.visible(base.pos, 240)) continue;
-      this.drawBase(base.pos, base.team === "blue" ? "#3b8eea" : "#df5651");
-      this.health(base.pos, 140, base.hp / 1800, -92);
-      this.ring(base.pos, BUILD_LINK_RANGE + 110, base.team === "blue" ? "rgba(80,150,255,0.12)" : "rgba(255,90,90,0.12)");
-    }
-    for (const building of snapshot.buildings) {
-      if (this.visible(building.pos, 220)) this.drawBuilding(building);
-    }
-    for (const unit of snapshot.units) {
-      if (!this.visible(unit.pos)) continue;
-      const selected = this.selectedUnitIds.has(unit.id);
-      this.circle(unit.pos, unitRadius(unit), unit.team === "blue" ? "#a7d8ff" : "#ffc0b6");
-      this.ring(unit.pos, unitRadius(unit) + 5, selected ? "#f6d365" : unit.team === "blue" ? "#2f80ed" : "#df4747");
-      if (unit.destination && selected) {
-        this.ring(unit.destination, 16, "#f6d365");
-        this.line(unit.pos, unit.destination, "rgba(246,211,101,0.45)");
-      }
-      if (unit.buffedUntil > Date.now()) this.ring(unit.pos, unitRadius(unit) + 12, "#f6d365");
-    }
-    for (const player of snapshot.players) {
-      if (!this.visible(player.pos)) continue;
-      this.circle(player.pos, 17, player.team === "blue" ? "#d7edff" : "#ffe2dc");
-      this.ring(player.pos, 23, player.id === this.getPlayerId() ? "#f6d365" : "rgba(255,255,255,0.35)");
-      this.ctx.fillStyle = "#ffffff";
-      this.ctx.font = "13px Segoe UI, Arial";
-      this.ctx.fillText(player.name, player.pos.x - 24, player.pos.y - 30);
-    }
-    for (const projectile of snapshot.projectiles) if (this.visible(projectile.pos)) this.circle(projectile.pos, 5, "#ffe37a");
     for (const tree of this.trees) if (this.visible(tree.pos, 90)) this.drawTree(tree);
+    for (const base of snapshot.bases) {
+      if (!this.visible(base.pos, 260)) continue;
+      this.drawBase(base.pos, base.team === "blue" ? BLUE : RED);
+      this.health(base.pos, 150, base.hp / 1800, -94);
+    }
+    for (const building of snapshot.buildings) if (this.visible(building.pos, 230)) this.drawBuilding(building);
+    for (const unit of snapshot.units) if (this.visible(unit.pos)) this.drawUnit(unit);
+    for (const player of snapshot.players) if (this.visible(player.pos)) this.drawPlayer(player);
+    for (const projectile of snapshot.projectiles) if (this.visible(projectile.pos, 220) || projectile.kind === "electric") this.drawProjectile(projectile);
   }
 
   private drawBuildPreview(preview: BuildPreview) {
     const spec = BUILDINGS[preview.type];
-    this.ring(preview.pos, spec.radius + 8, preview.valid ? "rgba(105,220,132,0.82)" : "rgba(255,91,87,0.9)");
-    this.ring(preview.pos, BUILD_LINK_RANGE, preview.valid ? "rgba(105,220,132,0.18)" : "rgba(255,91,87,0.14)");
-    this.ctx.globalAlpha = 0.58;
+    this.ctx.save();
+    this.ctx.globalAlpha = 0.68;
     this.drawBuilding({
       id: "preview",
       ownerId: this.getPlayerId(),
@@ -169,7 +170,10 @@ export class Renderer {
       radius: spec.radius,
       cooldown: 0
     });
-    this.ctx.globalAlpha = 1;
+    this.ctx.restore();
+    this.ctx.strokeStyle = preview.valid ? "rgba(68, 190, 104, 0.95)" : "rgba(255, 95, 88, 0.95)";
+    this.ctx.lineWidth = 4;
+    this.roundRect(preview.pos.x - spec.radius - 8, preview.pos.y - spec.radius - 8, (spec.radius + 8) * 2, (spec.radius + 8) * 2, 14, false, true);
   }
 
   private drawSelectionBox() {
@@ -179,122 +183,219 @@ export class Renderer {
     const y = Math.min(start.y, end.y);
     const w = Math.abs(start.x - end.x);
     const h = Math.abs(start.y - end.y);
-    this.ctx.fillStyle = "rgba(246, 211, 101, 0.13)";
-    this.ctx.strokeStyle = "rgba(246, 211, 101, 0.85)";
-    this.ctx.fillRect(x, y, w, h);
-    this.ctx.strokeRect(x, y, w, h);
+    this.ctx.fillStyle = "rgba(255, 214, 107, 0.16)";
+    this.ctx.strokeStyle = "rgba(255, 214, 107, 0.95)";
+    this.roundRect(x, y, w, h, 8, true, true);
+  }
+
+  private drawUnit(unit: UnitState) {
+    const selected = this.selectedUnitIds.has(unit.id);
+    const radius = unitRadius(unit);
+    const fill = unit.team === "blue" ? "#b8dcff" : "#ffc4bd";
+    const stroke = unit.team === "blue" ? BLUE : RED;
+    this.softShadow(unit.pos, radius + 7, 0.18);
+    if (selected) this.glow(unit.pos, radius + 14, "rgba(255,214,107,0.42)");
+    this.circle(unit.pos, radius, fill);
+    this.ctx.strokeStyle = selected ? GOLD : stroke;
+    this.ctx.lineWidth = 4;
+    this.circle(unit.pos, radius + 2, "transparent", true);
+    this.ctx.fillStyle = stroke;
+    if (unit.type === "scout") this.roundRect(unit.pos.x - 4, unit.pos.y - radius - 4, 8, 10, 4, true, false);
+    if (unit.type === "heavySoldier") this.roundRect(unit.pos.x - 11, unit.pos.y - 4, 22, 8, 4, true, false);
+    if (unit.type === "commander") this.star(unit.pos, radius + 1, "#fff0a6");
+    if (unit.destination && selected) {
+      this.ctx.strokeStyle = "rgba(255,214,107,0.52)";
+      this.ctx.lineWidth = 3;
+      this.line(unit.pos, unit.destination);
+      this.glow(unit.destination, 15, "rgba(255,214,107,0.28)");
+    }
+  }
+
+  private drawPlayer(player: { id: string; name: string; team: "blue" | "red"; pos: Vec2 }) {
+    const mine = player.id === this.getPlayerId();
+    const stroke = player.team === "blue" ? BLUE : RED;
+    this.softShadow(player.pos, 24, 0.18);
+    if (mine) this.glow(player.pos, 34, "rgba(255,214,107,0.4)");
+    this.circle(player.pos, 17, player.team === "blue" ? "#e1f2ff" : "#ffe0dc");
+    this.ctx.strokeStyle = mine ? GOLD : stroke;
+    this.ctx.lineWidth = 4;
+    this.circle(player.pos, 21, "transparent", true);
+    this.ctx.fillStyle = "rgba(48,61,41,0.72)";
+    this.ctx.font = "600 12px Segoe UI, Arial";
+    this.ctx.fillText(player.name, player.pos.x - 22, player.pos.y - 30);
+  }
+
+  private drawProjectile(projectile: ProjectileState) {
+    if (projectile.kind === "electric" && projectile.from && projectile.to) {
+      this.ctx.strokeStyle = projectile.team === "blue" ? "rgba(96,190,255,0.85)" : "rgba(255,128,128,0.85)";
+      this.ctx.lineWidth = 5;
+      this.line(projectile.from, projectile.to);
+      this.ctx.strokeStyle = "rgba(255,255,255,0.92)";
+      this.ctx.lineWidth = 2;
+      this.line(projectile.from, projectile.to);
+      this.glow(projectile.to, 30, "rgba(145,220,255,0.42)");
+      return;
+    }
+    this.glow(projectile.pos, 14, projectile.team === "blue" ? "rgba(90,167,255,0.35)" : "rgba(255,115,115,0.35)");
+    this.circle(projectile.pos, 5, projectile.team === "blue" ? "#5aa7ff" : "#ff7373");
   }
 
   private drawBuilding(building: BuildingState) {
-    const color = building.team === "blue" ? "#4c9dff" : "#ff6862";
-    const dark = building.team === "blue" ? "#2f6fac" : "#b94b45";
-    this.ctx.save();
-    this.ctx.translate(building.pos.x, building.pos.y);
-    this.ctx.fillStyle = dark;
-    this.ctx.strokeStyle = "rgba(33,48,31,0.24)";
-    this.ctx.lineWidth = 2;
+    const color = building.team === "blue" ? BLUE : RED;
+    const body = building.team === "blue" ? "#70b7ff" : "#ff8888";
+    this.softShadow(building.pos, building.radius + 18, 0.18);
+    this.ctx.strokeStyle = INK;
+    this.ctx.lineWidth = 3;
+    this.ctx.fillStyle = body;
+    const x = building.pos.x;
+    const y = building.pos.y;
 
     if (building.type === "wall") {
-      this.ctx.fillStyle = "#8a9279";
-      this.ctx.fillRect(-38, -18, 76, 36);
-      for (let x = -30; x <= 20; x += 20) {
-        this.ctx.strokeRect(x, -14, 18, 12);
-        this.ctx.strokeRect(x + 8, 0, 18, 12);
-      }
+      this.ctx.fillStyle = "#bac7aa";
+      this.roundRect(x - 42, y - 20, 84, 40, 12, true, true);
+      this.ctx.fillStyle = "#d8e2ca";
+      this.roundRect(x - 30, y - 12, 24, 12, 5, true, false);
+      this.roundRect(x + 8, y + 1, 24, 12, 5, true, false);
     } else if (building.type === "turret") {
-      this.ctx.fillStyle = "#6d767b";
-      this.ctx.beginPath();
-      this.ctx.arc(0, 0, 34, 0, Math.PI * 2);
-      this.ctx.fill();
-      this.ctx.stroke();
+      this.ctx.fillStyle = "#9caab0";
+      this.circle(building.pos, 35, "#9caab0");
+      this.ctx.strokeStyle = INK;
+      this.ctx.lineWidth = 3;
+      this.circle(building.pos, 35, "transparent", true);
       this.ctx.fillStyle = color;
-      this.ctx.fillRect(-7, -54, 14, 58);
-      this.ctx.fillStyle = "#2f3638";
-      this.ctx.fillRect(-4, -70, 8, 22);
+      this.roundRect(x - 9, y - 56, 18, 62, 8, true, false);
+      this.ctx.fillStyle = "#526169";
+      this.roundRect(x - 5, y - 76, 10, 26, 5, true, false);
     } else if (building.type === "generator") {
-      this.ctx.fillStyle = "#6c8a75";
-      this.ctx.fillRect(-34, -28, 68, 56);
-      this.ctx.strokeRect(-34, -28, 68, 56);
-      this.ctx.fillStyle = "#79d66f";
+      this.ctx.fillStyle = "#86b995";
+      this.roundRect(x - 40, y - 32, 80, 64, 16, true, true);
+      this.glow(building.pos, 28, "rgba(122,226,112,0.25)");
+      this.circle(building.pos, 20, "#82dc76");
+      this.ctx.strokeStyle = "#f5ffe7";
+      this.ctx.lineWidth = 4;
       this.ctx.beginPath();
-      this.ctx.arc(0, 0, 18, 0, Math.PI * 2);
-      this.ctx.fill();
-      this.ctx.stroke();
-      this.ctx.strokeStyle = "#e9ffe3";
-      this.ctx.beginPath();
-      this.ctx.moveTo(-8, -4);
-      this.ctx.lineTo(2, -4);
-      this.ctx.lineTo(-4, 12);
-      this.ctx.lineTo(12, -8);
+      this.ctx.moveTo(x - 9, y - 5);
+      this.ctx.lineTo(x + 2, y - 5);
+      this.ctx.lineTo(x - 4, y + 13);
+      this.ctx.lineTo(x + 13, y - 9);
       this.ctx.stroke();
     } else if (building.type === "barracks") {
-      this.ctx.fillStyle = dark;
-      this.ctx.fillRect(-44, -34, 88, 68);
-      this.ctx.strokeRect(-44, -34, 88, 68);
-      this.ctx.fillStyle = color;
-      this.ctx.fillRect(-34, -24, 68, 12);
-      this.ctx.fillRect(-34, 0, 68, 12);
-      this.ctx.fillStyle = "#263b2a";
-      this.ctx.fillRect(-12, 8, 24, 26);
+      this.roundRect(x - 48, y - 36, 96, 72, 14, true, true);
+      this.ctx.fillStyle = "rgba(255,255,255,0.28)";
+      this.roundRect(x - 35, y - 24, 70, 12, 6, true, false);
+      this.roundRect(x - 35, y + 2, 70, 12, 6, true, false);
+      this.ctx.fillStyle = "#40513b";
+      this.roundRect(x - 14, y + 12, 28, 24, 8, true, false);
     } else {
-      const r = building.radius;
-      this.ctx.fillRect(-r * 0.8, -r * 0.65, r * 1.6, r * 1.3);
-      this.ctx.strokeRect(-r * 0.8, -r * 0.65, r * 1.6, r * 1.3);
-      this.ctx.fillStyle = color;
-      this.ctx.fillRect(-r * 0.45, -r * 0.35, r * 0.9, r * 0.55);
-      this.ctx.strokeStyle = "#f6f1c3";
-      this.ctx.beginPath();
-      this.ctx.moveTo(0, -r * 0.7);
-      this.ctx.lineTo(0, -r * 1.15);
-      this.ctx.moveTo(-14, -r * 1.02);
-      this.ctx.lineTo(14, -r * 1.02);
-      this.ctx.stroke();
+      this.roundRect(x - 58, y - 48, 116, 96, 18, true, true);
+      this.ctx.fillStyle = "rgba(255,255,255,0.26)";
+      this.roundRect(x - 34, y - 24, 68, 48, 14, true, false);
+      this.ctx.strokeStyle = "#fff2a6";
+      this.ctx.lineWidth = 5;
+      this.line({ x, y: y - 48 }, { x, y: y - 82 });
+      this.line({ x: x - 16, y: y - 70 }, { x: x + 16, y: y - 70 });
     }
-    this.ctx.restore();
-    this.health(building.pos, building.radius + 28, building.hp / BUILDINGS[building.type].hp, -building.radius - 17);
+    this.health(building.pos, building.radius + 36, building.hp / BUILDINGS[building.type].hp, -building.radius - 18);
   }
 
   private drawBase(pos: Vec2, color: string) {
+    this.softShadow(pos, 120, 0.2);
     this.ctx.fillStyle = color;
-    this.ctx.fillRect(pos.x - 84, pos.y - 62, 168, 124);
-    this.ctx.strokeStyle = "rgba(33,48,31,0.28)";
-    this.ctx.strokeRect(pos.x - 84, pos.y - 62, 168, 124);
-    this.ctx.fillStyle = "rgba(255,255,255,0.34)";
-    this.ctx.fillRect(pos.x - 52, pos.y - 30, 104, 60);
-    this.ctx.fillStyle = "#33422f";
-    this.ctx.fillRect(pos.x - 12, pos.y + 16, 24, 46);
-    this.ctx.fillStyle = "#f2d66a";
-    this.ctx.fillRect(pos.x - 10, pos.y - 86, 20, 24);
+    this.roundRect(pos.x - 90, pos.y - 68, 180, 136, 22, true, true);
+    this.ctx.fillStyle = "rgba(255,255,255,0.28)";
+    this.roundRect(pos.x - 58, pos.y - 34, 116, 64, 16, true, false);
+    this.ctx.fillStyle = "#40513b";
+    this.roundRect(pos.x - 16, pos.y + 18, 32, 50, 10, true, false);
+    this.ctx.fillStyle = "#ffe082";
+    this.roundRect(pos.x - 12, pos.y - 94, 24, 30, 8, true, false);
   }
 
   private drawTree(tree: Tree) {
-    this.ctx.fillStyle = "#8a623d";
-    this.ctx.fillRect(tree.pos.x - 4, tree.pos.y + tree.size * 0.18, 8, tree.size * 0.62);
-    this.circle({ x: tree.pos.x, y: tree.pos.y - tree.size * 0.12 }, tree.size, tree.color);
-    this.circle({ x: tree.pos.x - tree.size * 0.48, y: tree.pos.y + tree.size * 0.08 }, tree.size * 0.72, "#4f963f");
-    this.circle({ x: tree.pos.x + tree.size * 0.46, y: tree.pos.y + tree.size * 0.06 }, tree.size * 0.7, "#397a35");
-    this.circle({ x: tree.pos.x - tree.size * 0.08, y: tree.pos.y + tree.size * 0.42 }, tree.size * 0.74, "#2f6f32");
-    this.circle({ x: tree.pos.x - tree.size * 0.25, y: tree.pos.y - tree.size * 0.38 }, tree.size * 0.34, "rgba(224,255,192,0.32)");
+    const palette = tree.tone % 3 === 0 ? ["#66b957", "#51a449", "#3f8b3f"] : tree.tone % 3 === 1 ? ["#74c763", "#5dad50", "#438f42"] : ["#5ead59", "#4c9d48", "#377c38"];
+    this.softShadow({ x: tree.pos.x, y: tree.pos.y + tree.size * 0.35 }, tree.size * 0.8, 0.12);
+    this.ctx.fillStyle = "#9a7049";
+    this.roundRect(tree.pos.x - 4, tree.pos.y + tree.size * 0.18, 8, tree.size * 0.66, 4, true, false);
+    this.circle({ x: tree.pos.x, y: tree.pos.y - tree.size * 0.14 }, tree.size, palette[0]);
+    this.circle({ x: tree.pos.x - tree.size * 0.5, y: tree.pos.y + tree.size * 0.06 }, tree.size * 0.72, palette[1]);
+    this.circle({ x: tree.pos.x + tree.size * 0.48, y: tree.pos.y + tree.size * 0.06 }, tree.size * 0.7, palette[1]);
+    this.circle({ x: tree.pos.x - tree.size * 0.06, y: tree.pos.y + tree.size * 0.44 }, tree.size * 0.76, palette[2]);
+    this.circle({ x: tree.pos.x - tree.size * 0.28, y: tree.pos.y - tree.size * 0.42 }, tree.size * 0.32, "rgba(241,255,219,0.32)");
   }
 
-  private circle(pos: Vec2, radius: number, color: string) {
+  private trackProjectileBursts(projectiles: ProjectileState[]) {
+    const next = new Set(projectiles.map((p) => p.id));
+    for (const projectile of projectiles) {
+      if (!this.lastProjectiles.has(projectile.id) && projectile.kind === "electric" && projectile.to) {
+        this.bursts.push({ pos: projectile.to, age: 0, life: 0.22, color: "#9de4ff", radius: 26 });
+      }
+    }
+    this.lastProjectiles = next;
+  }
+
+  private updateBursts() {
+    for (const burst of this.bursts) burst.age += 1 / 60;
+    this.bursts = this.bursts.filter((burst) => burst.age < burst.life);
+  }
+
+  private drawBursts() {
+    for (const burst of this.bursts) {
+      const t = burst.age / burst.life;
+      this.ctx.globalAlpha = 1 - t;
+      this.glow(burst.pos, burst.radius * (1 + t), burst.color);
+      this.ctx.globalAlpha = 1;
+    }
+  }
+
+  private blob(pos: Vec2, radius: number, color: string, highlight: string) {
+    this.circle(pos, radius, color);
+    this.circle({ x: pos.x - radius * 0.3, y: pos.y - radius * 0.35 }, radius * 0.35, highlight);
+  }
+
+  private softShadow(pos: Vec2, radius: number, alpha: number) {
+    this.ctx.fillStyle = `rgba(60, 85, 50, ${alpha})`;
+    this.ctx.beginPath();
+    this.ctx.ellipse(pos.x + 4, pos.y + radius * 0.28, radius, radius * 0.38, 0, 0, Math.PI * 2);
+    this.ctx.fill();
+  }
+
+  private glow(pos: Vec2, radius: number, color: string) {
     this.ctx.fillStyle = color;
     this.ctx.beginPath();
     this.ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
     this.ctx.fill();
   }
 
-  private ring(pos: Vec2, radius: number, color: string) {
-    this.ctx.strokeStyle = color;
-    this.ctx.lineWidth = 3;
+  private star(pos: Vec2, radius: number, color: string) {
+    this.ctx.fillStyle = color;
     this.ctx.beginPath();
-    this.ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
-    this.ctx.stroke();
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const r = i % 2 === 0 ? radius * 0.75 : radius * 0.36;
+      const x = pos.x + Math.cos(a) * r;
+      const y = pos.y + Math.sin(a) * r;
+      if (i === 0) this.ctx.moveTo(x, y);
+      else this.ctx.lineTo(x, y);
+    }
+    this.ctx.closePath();
+    this.ctx.fill();
   }
 
-  private line(a: Vec2, b: Vec2, color: string) {
-    this.ctx.strokeStyle = color;
-    this.ctx.lineWidth = 2;
+  private circle(pos: Vec2, radius: number, color: string, strokeOnly = false) {
+    if (!strokeOnly) this.ctx.fillStyle = color;
+    this.ctx.beginPath();
+    this.ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+    if (strokeOnly) this.ctx.stroke();
+    else this.ctx.fill();
+  }
+
+  private roundRect(x: number, y: number, w: number, h: number, r: number, fill: boolean, stroke: boolean) {
+    this.ctx.beginPath();
+    this.ctx.roundRect(x, y, w, h, r);
+    if (fill) this.ctx.fill();
+    if (stroke) this.ctx.stroke();
+  }
+
+  private line(a: Vec2, b: Vec2) {
     this.ctx.beginPath();
     this.ctx.moveTo(a.x, a.y);
     this.ctx.lineTo(b.x, b.y);
@@ -302,10 +403,10 @@ export class Renderer {
   }
 
   private health(pos: Vec2, width: number, ratio: number, yOffset: number) {
-    this.ctx.fillStyle = "rgba(0,0,0,0.58)";
-    this.ctx.fillRect(pos.x - width / 2, pos.y + yOffset, width, 6);
-    this.ctx.fillStyle = ratio > 0.4 ? "#65d26f" : "#ff6761";
-    this.ctx.fillRect(pos.x - width / 2, pos.y + yOffset, width * Math.max(0, Math.min(1, ratio)), 6);
+    this.ctx.fillStyle = "rgba(49, 73, 42, 0.18)";
+    this.roundRect(pos.x - width / 2, pos.y + yOffset, width, 7, 4, true, false);
+    this.ctx.fillStyle = ratio > 0.4 ? "#62c96d" : "#ff7670";
+    this.roundRect(pos.x - width / 2, pos.y + yOffset, width * Math.max(0, Math.min(1, ratio)), 7, 4, true, false);
   }
 }
 
@@ -319,7 +420,7 @@ function unitRadius(unit: UnitState) {
 function makeTrees() {
   const trees: Tree[] = [];
   let seed = 1337;
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < 760; i++) {
     seed = nextSeed(seed);
     const x = 140 + (seed % (MAP_SIZE.width - 280));
     seed = nextSeed(seed);
@@ -327,7 +428,7 @@ function makeTrees() {
     if (x < 1200 && Math.abs(y - MAP_SIZE.height / 2) < 680) continue;
     if (x > MAP_SIZE.width - 1200 && Math.abs(y - MAP_SIZE.height / 2) < 680) continue;
     seed = nextSeed(seed);
-    trees.push({ pos: { x, y }, size: 16 + (seed % 18), color: seed % 2 === 0 ? "#2d6537" : "#25552f" });
+    trees.push({ pos: { x, y }, size: 18 + (seed % 18), tone: seed });
   }
   return trees;
 }
@@ -335,13 +436,13 @@ function makeTrees() {
 function makeGrass() {
   const grass: Grass[] = [];
   let seed = 8911;
-  for (let i = 0; i < 1800; i++) {
+  for (let i = 0; i < 1200; i++) {
     seed = nextSeed(seed);
     const x = seed % MAP_SIZE.width;
     seed = nextSeed(seed);
     const y = seed % MAP_SIZE.height;
     seed = nextSeed(seed);
-    grass.push({ pos: { x, y }, angle: (seed % 628) / 100, length: 6 + (seed % 10) });
+    grass.push({ pos: { x, y }, angle: (seed % 628) / 100, length: 6 + (seed % 8) });
   }
   return grass;
 }

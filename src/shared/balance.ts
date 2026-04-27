@@ -2,12 +2,12 @@ import type { BuildType, UnitType } from "./types";
 
 export const MAP_SIZE = { width: 10000, height: 6400 };
 export const TICK_RATE = 30;
-export const SNAPSHOT_RATE = 12;
+export const SNAPSHOT_RATE = 20;
 export const PLAYER_SPEED = 255;
 export const PLAYER_RANGE = 680;
 export const PLAYER_DAMAGE = 14;
 export const PLAYER_FIRE_RATE = 5;
-export const PROJECTILE_SPEED = 980;
+export const PROJECTILE_SPEED = 1150;
 export const PROJECTILE_RADIUS = 14;
 export const BUILD_BLOCK_SIZE = 80;
 export const BUILD_LINK_RANGE = BUILD_BLOCK_SIZE * 4;

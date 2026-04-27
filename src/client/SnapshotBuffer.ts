@@ -13,7 +13,7 @@ export class SnapshotBuffer {
 
   current() {
     if (this.snapshots.length <= 1) return this.snapshots.at(-1);
-    const delay = this.ping > HIGH_PING_THRESHOLD ? 180 : 55;
+    const delay = this.ping > HIGH_PING_THRESHOLD ? 360 : 110;
     const renderTime = Date.now() - delay;
     let older = this.snapshots[0];
     let newer = this.snapshots.at(-1)!;

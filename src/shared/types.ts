@@ -54,10 +54,13 @@ export interface CrystalState {
 export interface ProjectileState {
   id: string;
   team: Team;
+  kind: "bullet" | "electric";
   pos: Vec2;
   vel: Vec2;
   damage: number;
   ttl: number;
+  from?: Vec2;
+  to?: Vec2;
 }
 
 export interface BaseState {

@@ -133,8 +133,8 @@ button.active {
   position: fixed;
   top: 14px;
   left: 14px;
-  width: min(330px, calc(100vw - 28px));
-  padding: 10px;
+  width: min(340px, calc(100vw - 28px));
+  padding: 12px;
 }
 
 .hud-head {
@@ -159,8 +159,8 @@ button.active {
 .hud-grid div,
 .hud-line,
 .hud-help {
-  padding: 7px 8px;
-  border-radius: 6px;
+  padding: 8px 9px;
+  border-radius: 8px;
   background: rgba(80, 130, 58, 0.09);
 }
 
@@ -185,6 +185,16 @@ button.active {
   margin-top: 7px;
   color: rgba(33, 48, 31, 0.58);
   font-size: 12px;
+}
+
+#minimap {
+  width: 100%;
+  height: 132px;
+  display: block;
+  margin-top: 8px;
+  border-radius: 8px;
+  background: rgba(91, 145, 70, 0.12);
+  border: 1px solid rgba(57, 93, 45, 0.14);
 }
 
 .build-bar {

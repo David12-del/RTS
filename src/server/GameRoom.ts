@@ -274,8 +274,13 @@ export class GameRoom {
       if (spec.range <= 0 || building.cooldown > 0) continue;
       const target = this.findNearestEnemy(building.team, building.pos, spec.range);
       if (target) {
-        this.fireProjectile(building.team, building.pos, target.pos, spec.range, spec.damage);
-        building.cooldown = 1 / spec.fireRate;
+        if (building.type === "commandCenter") {
+          this.electricStrike(building.team, building.pos, target, spec.damage);
+          building.cooldown = 0.38;
+        } else {
+          this.fireProjectile(building.team, building.pos, this.predictTargetPoint(building.pos, target), spec.range, spec.damage);
+          building.cooldown = 1 / spec.fireRate;
+        }
       }
     }
   }
@@ -287,8 +292,8 @@ export class GameRoom {
       if (cooldown > 0) continue;
       const target = this.findNearestEnemy(base.team, base.pos, 760);
       if (!target) continue;
-      this.fireProjectile(base.team, base.pos, target.pos, 760, 26);
-      this.baseCooldowns.set(base.team, 0.9);
+      this.electricStrike(base.team, base.pos, target, 22);
+      this.baseCooldowns.set(base.team, 0.46);
     }
   }
 
@@ -316,7 +321,7 @@ export class GameRoom {
       unit.cooldown = Math.max(0, unit.cooldown - dt);
       const target = this.findNearestEnemy(unit.team, unit.pos, spec.range);
       if (target && unit.cooldown <= 0) {
-        this.fireProjectile(unit.team, unit.pos, target.pos, spec.range, spec.damage * (unit.buffedUntil > Date.now() ? 1.2 : 1));
+        this.fireProjectile(unit.team, unit.pos, this.predictTargetPoint(unit.pos, target), spec.range, spec.damage * (unit.buffedUntil > Date.now() ? 1.2 : 1));
         unit.cooldown = 1 / spec.fireRate;
       }
     }
@@ -367,11 +372,55 @@ export class GameRoom {
     this.projectiles.set(projectileId, {
       id: projectileId,
       team,
+      kind: "bullet",
       pos: { x: from.x + dir.x * 28, y: from.y + dir.y * 28 },
       vel: { x: dir.x * PROJECTILE_SPEED, y: dir.y * PROJECTILE_SPEED },
       damage,
       ttl: range / PROJECTILE_SPEED
     });
+  }
+
+  private electricStrike(team: Team, from: Vec2, target: Damageable, damage: number) {
+    target.hp -= damage;
+    const projectileId = makeId("zap");
+    this.projectiles.set(projectileId, {
+      id: projectileId,
+      team,
+      kind: "electric",
+      pos: { ...target.pos },
+      vel: { x: 0, y: 0 },
+      damage,
+      ttl: 0.22,
+      from: { ...from },
+      to: { ...target.pos }
+    });
+  }
+
+  private predictTargetPoint(from: Vec2, target: Damageable) {
+    const vel = this.targetVelocity(target);
+    const travel = distance(from, target.pos) / PROJECTILE_SPEED;
+    return {
+      x: target.pos.x + vel.x * travel * 0.78,
+      y: target.pos.y + vel.y * travel * 0.78
+    };
+  }
+
+  private targetVelocity(target: Damageable): Vec2 {
+    if ("name" in target) {
+      const input = this.inputs.get(target.id);
+      if (!input) return { x: 0, y: 0 };
+      const dir = normalize({
+        x: Number(input.keys.right) - Number(input.keys.left),
+        y: Number(input.keys.down) - Number(input.keys.up)
+      });
+      return { x: dir.x * PLAYER_SPEED, y: dir.y * PLAYER_SPEED };
+    }
+    if ("destination" in target && target.destination) {
+      const spec = UNITS[target.type];
+      const dir = normalize({ x: target.destination.x - target.pos.x, y: target.destination.y - target.pos.y });
+      return { x: dir.x * spec.speed, y: dir.y * spec.speed };
+    }
+    return { x: 0, y: 0 };
   }
 
   private findProjectileHit(team: Team, pos: Vec2) {
